@@ -1,6 +1,6 @@
-# Claude Code tmux Orchestration — Parallel AI Sessions with Full Context
+# Claude Code tmux Orchestration - Parallel AI Sessions with Full Context
 
-> **Spawn full Claude Code sessions as workers** — each with its own 1M context window, hooks, MCP servers, and compaction. Coordinate them through a bash heartbeat and file-based state.
+> **Spawn full Claude Code sessions as workers**, coordinated through a bash heartbeat and file-based state. Attach to any of them mid-run and take over by hand.
 
 [![Blog Post](https://img.shields.io/badge/Deep_Dive-primeline.cc-blue)](https://primeline.cc/blog/tmux-orchestration)
 [![Free Guide](https://img.shields.io/badge/Free_Guide-3_Pattern_System-green)](https://primeline.cc/guide)
@@ -10,19 +10,30 @@
 
 ---
 
-## The Problem: Claude Code Sub-Agents Hit Limits
+## Status: read this before you clone
 
-Sub-agents in Claude Code run inside your current session. They work for quick searches and code reviews, but three constraints make them unusable for complex work:
+**Built March 2026. Reviewed 2026-07-31 against current Claude Code. Still runs, but the reason to use it has changed.**
 
-| Constraint | Sub-Agent (Tier 2) | tmux Worker (Tier 3) |
-|---|---|---|
-| **Turn budget** | ~25 tool calls max | Unlimited (own session) |
-| **Hooks & MCP** | No access | Full access |
-| **Context window** | Shares parent (~41K overhead each) | Own 1M context window |
-| **Compaction** | Not possible | Works normally |
-| **Tools** | Limited subset | Complete Claude Code instance |
+This was built when subagents could not do much. Since then Claude Code absorbed most of it. Per [Anthropic's subagent docs](https://code.claude.com/docs/en/sub-agents), subagent frontmatter now accepts `maxTurns`, `hooks`, `mcpServers`, `skills`, `memory`, `effort`, `background` and `isolation`, and each subagent runs in its own context window.
 
-tmux orchestration fills the gap between sub-agents (limited) and manual multi-tab (unstructured).
+So the original pitch - "subagents are crippled, use full sessions instead" - is no longer true. **Try subagents first.** They are one file instead of a bash control loop.
+
+| Original claim (March 2026) | Status today |
+|---|---|
+| Subagents cap at ~25 tool calls | False. `maxTurns` is a frontmatter field. |
+| Subagents get no hook events | False. `hooks` is configurable per agent; hook events carry `agent_id`. |
+| Subagents cannot reach MCP servers | False. `mcpServers` is configurable per agent. |
+| Subagents share the parent context window | False. Each runs in its own. |
+
+## What this still buys you
+
+Three things survive, and only three. If none of them matter, use the native tools.
+
+- **A session you can attach to.** `tmux attach`, watch it work, interrupt it, answer its question by hand, let it continue. No lost context. When a long autonomous run goes sideways at minute 40, taking the wheel is worth the whole control loop.
+- **Full session lifecycle.** Compaction, `/clear`, `/resume`, slash commands, mid-run model switching via `send-keys`.
+- **An orchestration loop you own.** Bash and JSON files on disk. Runs on a server, across repos, over SSH, on a schedule. No dependency on a product feature staying put.
+
+Also worth knowing: [Agent Teams](https://code.claude.com/docs/en/agent-teams) is the first-party option, still behind `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`, and its split-pane display mode needs tmux or iTerm2 anyway. [Dynamic workflows](https://code.claude.com/docs/en/workflows) orchestrate subagents at scale from a script, up to 16 concurrent and 1,000 per run.
 
 ---
 
@@ -158,7 +169,7 @@ A bash loop that keeps the orchestrator alive. It:
 - **Sends** the `/orchestrate-cycle` command via `tmux send-keys` when idle
 - **Logs** every cycle to `log.jsonl`
 
-The heartbeat uses a `.ready` file handshake — it only sends commands when the orchestrator pane is actually idle. This prevents prompt collisions.
+The heartbeat uses a `.ready` file handshake - it only sends commands when the orchestrator pane is actually idle. This prevents prompt collisions.
 
 ### 3. Worker Spawn (`spawn-worker.sh`)
 
@@ -175,7 +186,7 @@ A 6-step sequence:
 
 ### 4. File-Based Coordination
 
-Workers communicate through files — no custom servers, no daemons, no IPC:
+Workers communicate through files - no custom servers, no daemons, no IPC:
 
 Worker status file (`_orchestrator/workers/w1.json`):
 
@@ -294,7 +305,7 @@ The watchdog (`rate-limit-watchdog.sh`) solves this:
 1. **Monitors** all tmux panes every 15s for rate limit patterns (`429`, `Rate limit`, `overloaded`)
 2. **Waits** 65s for the rate limit to pass (API limits are typically 60s)
 3. **Detects** which command failed (e.g. `/commit`, `/whats-next`) from the pane output
-4. **Sends** an explicit retry message: *"This was a TEMPORARY rate limit, not a bug. Run the exact same command again — no workaround."*
+4. **Sends** an explicit retry message: *"This was a TEMPORARY rate limit, not a bug. Run the exact same command again - no workaround."*
 5. **Backs off** exponentially after repeated failures (up to 10 min cap)
 
 The watchdog starts automatically with `orch-bootstrap.sh` and stops on the `.stop` signal.
@@ -309,7 +320,7 @@ tail -f _orchestrator/watchdog.log                # Watch live
 { "watchdog": { "enabled": false } }
 ```
 
-**Why the retry message matters:** A simple "continue" causes Claude to skip the failed step or find creative alternatives. The watchdog's message explicitly says "NOT a bug, NO workaround, retry the EXACT command" — this is the key difference that makes it work.
+**Why the retry message matters:** A simple "continue" causes Claude to skip the failed step or find creative alternatives. The watchdog's message explicitly says "NOT a bug, NO workaround, retry the EXACT command" - this is the key difference that makes it work.
 
 ---
 
@@ -335,35 +346,35 @@ See [`config.json`](_orchestrator/config.json) for all settings:
 
 ## Scaling: How Many Workers?
 
-Each Claude Code session has ~41K tokens of system overhead. Plan accordingly:
+A worker is a full session, not a lightweight process. Each one loads the system prompt, your CLAUDE.md, every hook and the tool definitions of every MCP server before it does any work, and it pays that once per worker.
 
-| Workers | Setup Overhead | Practical Use |
-|---------|---------------|---------------|
-| 1 | ~41K | Long-running single task |
-| 2 | ~82K | Implementation + research in parallel |
-| 3 | ~123K | Multi-phase project execution |
-| 4+ | ~164K+ | Test rate limits on your plan first |
+| Workers | Practical Use |
+|---------|---------------|
+| 1 | Long-running single task |
+| 2 | Implementation + research in parallel |
+| 3 | Multi-phase project execution |
+| 4+ | Test rate limits on your plan first |
 
-**Recommended:** Start with 2 workers. Each gets its own 1M context window, so the overhead is per-session, not shared.
+**Recommended:** start with 2 and measure your own overhead with `/context`. The number depends on how much you have loaded, not on a figure in a README. Your plan's rate limits bind as well.
 
 ---
 
 ## Differences from Other Approaches
 
-| Approach | Limitation | tmux Orchestration |
+| Approach | Where it stops | tmux Orchestration |
 |----------|-----------|-------------------|
-| **Sub-agents** | ~25 turns, no hooks/MCP, shared context | Full sessions, all capabilities |
-| **Agent Teams** | Single session, no compaction, experimental | Independent sessions, fully capable |
-| **Worktrees** | Git isolation only, still sub-agent turn limits | Git + session + context isolation |
+| **Subagents** | Not attachable mid-run. Everything else (turns, hooks, MCP, own context, worktree isolation) is now configurable. **Start here.** | Attachable session you can take over |
+| **Agent Teams** | Experimental, behind `CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`; split-pane needs tmux or iTerm2 | Not gated by a feature flag |
+| **Dynamic workflows** | Deterministic fan-out, but the agents are still subagents | Full interactive sessions |
+| **`--worktree`** | Git isolation, which composes with either approach | Git + session + attachability |
 | **Manual tabs** | No monitoring, no coordination, no rules | Automated heartbeat + file state |
-| **browser-use / CDP** | Browser automation, not code agents | Code-focused, full Claude Code |
 
 ---
 
 ## Credits & References
 
-- **Architecture:** [absmartly/Tmux-Orchestrator](https://github.com/absmartly/Tmux-Orchestrator) — send-keys literal mode, verify-retry pattern, hub-spoke coordination
-- **Idle Detection:** [Dicklesworthstone/ntm](https://github.com/Dicklesworthstone/ntm) — 12-line capture window, spinner override, paste-buffer for multiline, ANSI strip, Double-Enter Protocol
+- **Architecture:** [absmartly/Tmux-Orchestrator](https://github.com/absmartly/Tmux-Orchestrator) - send-keys literal mode, verify-retry pattern, hub-spoke coordination
+- **Idle Detection:** [Dicklesworthstone/ntm](https://github.com/Dicklesworthstone/ntm) - 12-line capture window, spinner override, paste-buffer for multiline, ANSI strip, Double-Enter Protocol
 
 ---
 
@@ -371,15 +382,15 @@ Each Claude Code session has ~41K tokens of system overhead. Plan accordingly:
 
 This Gist is a **self-contained starter kit**. For the full system with adaptive delegation, hook matrix, review gates, and inter-worker communication:
 
-- **Deep Dive:** [Claude Code tmux Orchestration: Parallel AI Sessions](https://primeline.cc/blog/tmux-orchestration) — full architecture walkthrough with diagrams
-- **Video:** [YouTube walkthrough](https://www.youtube.com/watch?v=Xr1BUVAQL2o) — see the system in action
-- **Free Guide:** [The 3-Pattern System for Claude Code](https://primeline.cc/guide) — memory, delegation, and knowledge graphs
+- **Deep Dive:** [Claude Code tmux Orchestration: Parallel AI Sessions](https://primeline.cc/blog/tmux-orchestration) - full architecture walkthrough with diagrams
+- **Video:** [YouTube walkthrough](https://www.youtube.com/watch?v=Xr1BUVAQL2o) - see the system in action
+- **Free Guide:** [The 3-Pattern System for Claude Code](https://primeline.cc/guide) - memory, delegation, and knowledge graphs
 
 ## Part of the PrimeLine Ecosystem
 
 | Tool | What It Does | Deep Dive |
 |------|-------------|-----------|
-| [**Evolving Lite**](https://github.com/primeline-ai/evolving-lite) | Self-improving Claude Code plugin — memory, delegation, self-correction | [Blog](https://primeline.cc/blog/knowledge-architecture) |
+| [**Evolving Lite**](https://github.com/primeline-ai/evolving-lite) | Self-improving Claude Code plugin - memory, delegation, self-correction | [Blog](https://primeline.cc/blog/knowledge-architecture) |
 | [**Kairn**](https://github.com/primeline-ai/kairn) | Persistent knowledge graph with context routing for AI | [Blog](https://primeline.cc/blog/knowledge-architecture) |
 | [**tmux Orchestration**](https://github.com/primeline-ai/claude-tmux-orchestration) | Parallel Claude Code sessions with heartbeat monitoring | [Blog](https://primeline.cc/blog/tmux-orchestration) |
 | [**UPF**](https://github.com/primeline-ai/universal-planning-framework) | 3-stage planning with adversarial hardening | [Blog](https://primeline.cc/blog/planning-framework-dsv-reasoning) |
@@ -393,4 +404,4 @@ This Gist is a **self-contained starter kit**. For the full system with adaptive
 
 ## License
 
-MIT — use it, modify it, build on it. Attribution appreciated.
+MIT - use it, modify it, build on it. Attribution appreciated.
