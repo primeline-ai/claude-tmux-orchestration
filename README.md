@@ -383,7 +383,6 @@ A worker is a full session, not a lightweight process. Each one loads the system
 This Gist is a **self-contained starter kit**. For the full system with adaptive delegation, hook matrix, review gates, and inter-worker communication:
 
 - **Deep Dive:** [Claude Code tmux Orchestration: Parallel AI Sessions](https://primeline.cc/blog/tmux-orchestration) - full architecture walkthrough with diagrams
-- **Video:** [YouTube walkthrough](https://www.youtube.com/watch?v=Xr1BUVAQL2o) - see the system in action
 - **Free Guide:** [The 3-Pattern System for Claude Code](https://primeline.cc/guide) - memory, delegation, and knowledge graphs
 
 ## Part of the PrimeLine Ecosystem
